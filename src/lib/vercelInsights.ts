@@ -11,7 +11,9 @@ import type { BeforeSendMiddleware as SpeedInsightsBeforeSend } from "@vercel/sp
 //  1. Rutas excluidas: no se envía nada (se devuelve null y la librería descarta el evento).
 //  2. Las demás salen sin consulta ni fragmento: ni gclid, ni utm_*, ni ?paquete=…, ni códigos.
 //  3. Las rutas del panel con un identificador en el camino se reducen a su patrón (/dashboard/project/[id]).
-//  4. Si la URL no se puede interpretar, no se envía (falla cerrado).
+//  4. Solo salen las rutas que la aplicación tiene (PUBLIC_PATHS y los patrones del punto 3). Una ruta que no existe
+//     (la página 404: «/clientes/<token>», «/<token>», un enlace mal copiado) no se envía: podría llevar cualquier cosa.
+//  5. Si la URL no se puede interpretar, no se envía (falla cerrado).
 
 /** Origen de apoyo solo para interpretar rutas relativas; nunca se devuelve. */
 const PARSE_BASE = "https://insights.invalid";
@@ -20,6 +22,28 @@ const HAS_ORIGIN = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
 
 /** Primer segmento que excluye la ruta entera, a cualquier profundidad (portal, enlaces de correo, recuperación). */
 const EXCLUDED_ROOTS = new Set(["client", "auth", "reset-password", "update-password"]);
+
+/**
+ * Las rutas sin parámetros de App.tsx, en la forma en que se envían. Una ruta nueva no se mide hasta que se añade aquí
+ * (o a un patrón): la prueba «cada ruta de App.tsx está clasificada» falla si alguien la olvida.
+ */
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/",
+  "/planes",
+  "/servicios",
+  "/contacto",
+  "/paginas-web",
+  "/login",
+  "/signup",
+  "/politica-de-privacidad",
+  "/terminos-del-servicio",
+  "/dashboard",
+  "/dashboard/proyectos",
+  "/dashboard/tickets",
+  "/dashboard/cotizaciones",
+  "/dashboard/cotizaciones/catalogo",
+  "/solicitudes",
+]);
 
 /** Un segmento tal como lo compara el router: decodificado y sin distinguir mayúsculas. null si la codificación es inválida. */
 function normalizeSegment(segment: string): string | null {
@@ -60,7 +84,9 @@ export function redactInsightsUrl(url: string): string | null {
     return `${origin}/dashboard/cotizaciones/[id]`;
   }
 
-  return `${origin}${parsed.pathname}`;
+  // Solo las rutas que existen, escritas como las compara el router (minúsculas, sin barras sobrantes).
+  const path = `/${segments.join("/")}`;
+  return PUBLIC_PATHS.has(path) ? `${origin}${path}` : null;
 }
 
 /** beforeSend de @vercel/analytics: descarta las rutas excluidas y sanea la URL del resto. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import mainSource from "@/main.tsx?raw";
 import appSource from "@/App.tsx?raw";
-import { analyticsBeforeSend, redactInsightsUrl, speedInsightsBeforeSend } from "@/lib/vercelInsights";
+import { analyticsBeforeSend, PUBLIC_PATHS, redactInsightsUrl, speedInsightsBeforeSend } from "@/lib/vercelInsights";
 
 // Política de privacidad de Vercel Web Analytics y Speed Insights: las dos librerías envían la URL de cada vista, y
 // src/lib/vercelInsights.ts decide qué sale. Todos los valores de abajo son de PRUEBA.
@@ -204,4 +204,113 @@ describe("conexión del filtro", () => {
     expect(app).toMatch(/<SpeedInsights beforeSend=\{speedInsightsBeforeSend\} \/>/);
     expect(app.indexOf("<SpeedInsights")).toBeLessThan(app.indexOf("<Routes>"));
   });
+});
+
+// Una ruta que la aplicación no tiene cae en la página 404 y puede llevar cualquier cosa en el camino: no se envía.
+describe("redactInsightsUrl · rutas que la aplicación no tiene", () => {
+  it.each([
+    "/clientes/abc123",
+    "/abc123",
+    "/c/SECRET",
+    "/portal/SECRET?x=1",
+    "/dashboard/project",
+    "/dashboard/otra/SECRET",
+    "/planes/SECRET",
+    "/solicitudes/SECRET",
+    "/login/SECRET",
+  ])("%s no se envía (null), en ruta y en URL absoluta", (path) => {
+    expect(redactInsightsUrl(path)).toBeNull();
+    expect(redactInsightsUrl(`${ORIGIN}${path}`)).toBeNull();
+  });
+
+  it("una ruta pública escrita de otra manera (mayúsculas, barras de más) sale en su forma canónica", () => {
+    expect(redactInsightsUrl("/Planes/")).toBe("/planes");
+    expect(redactInsightsUrl("/planes//")).toBe("/planes");
+    expect(redactInsightsUrl(`${ORIGIN}/DASHBOARD/Tickets?x=1`)).toBe(`${ORIGIN}/dashboard/tickets`);
+  });
+});
+
+// Cada <Route> de App.tsx tiene que estar clasificada a propósito: medida tal cual (PUBLIC_PATHS), medida por su patrón
+// (las que tienen un parámetro) o excluida (aquí abajo, con el motivo). Una ruta nueva sin clasificar hace fallar esto.
+describe("cada ruta de App.tsx está clasificada", () => {
+  const app = appSource.replace(/\r\n/g, "\n");
+  const routes = [...app.matchAll(/<Route\b[^>]*?\spath="([^"]+)"/g)].map((match) => match[1]);
+  /** Rutas sin parámetros que no se envían nunca, y por qué. */
+  const EXCLUDED_STATIC: Record<string, string> = {
+    "/auth/callback": "lleva el código del enlace de correo (?code=) o la sesión en el fragmento",
+    "/auth/reset-password": "flujo de recuperación de la contraseña",
+    "/auth/update-password": "llega con el token de recuperación en el fragmento",
+  };
+
+  it("App.tsx se leyó (hay rutas que comprobar)", () => {
+    expect(routes.length).toBeGreaterThan(15);
+  });
+
+  it("cada ruta sin parámetros es pública o está excluida con su motivo, y ninguna está en las dos", () => {
+    for (const path of routes.filter((route) => !route.includes(":") && route !== "*")) {
+      const pub = PUBLIC_PATHS.has(path);
+      const excluded = path in EXCLUDED_STATIC;
+      expect(pub !== excluded, `${path}: pública=${pub}, excluida=${excluded}`).toBe(true);
+      expect(redactInsightsUrl(path), path).toBe(pub ? path : null);
+    }
+  });
+
+  it("PUBLIC_PATHS no nombra rutas que la aplicación no tiene", () => {
+    for (const path of PUBLIC_PATHS) expect(routes, path).toContain(path);
+  });
+
+  it("cada ruta con parámetros se envía por su patrón o no se envía, nunca con el valor", () => {
+    const dynamic = routes.filter((route) => route.includes(":"));
+    expect(dynamic.length).toBeGreaterThan(0);
+    for (const route of dynamic) {
+      const value = "VALOR-DE-PRUEBA-7f3a9c";
+      const out = redactInsightsUrl(route.replace(/:[A-Za-z]+/g, value));
+      expect(out === null || !out.includes(value), `${route} → ${out}`).toBe(true);
+    }
+  });
+});
+
+// Barrido: valores aleatorios en cada parámetro de cada ruta, en la consulta y en el fragmento, por las dos funciones que
+// reciben las librerías. Ninguno puede aparecer en lo que sale.
+describe("barrido con tokens aleatorios", () => {
+  const app = appSource.replace(/\r\n/g, "\n");
+  const routes = [...app.matchAll(/<Route\b[^>]*?\spath="([^"]+)"/g)].map((match) => match[1]).filter((route) => route !== "*");
+  /** La URL que saldría, o null si la librería descarta el evento (null o false). */
+  const urlOf = (event: { url: string } | null | false | undefined): string | null => (event ? event.url : null);
+  const randomToken = (): string => {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    return Array.from(bytes, (byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[byte % 64]).join("");
+  };
+
+  const ROUNDS = 50;
+  it(`${ROUNDS} rondas sobre todas las rutas, rutas inventadas, consulta y fragmento: ningún token sale`, () => {
+    let sent = 0;
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const token = randomToken();
+      const paths = [
+        ...routes.map((route) => route.replace(/:[A-Za-z]+/g, token)),
+        `/${token}`,
+        `/clientes/${token}`,
+        `/dashboard/project/${token}/${token}`,
+      ];
+      for (const path of paths) {
+        const suffix = `?code=${token}&token=${token}&gclid=${token}#access_token=${token}&refresh_token=${token}`;
+        for (const url of [`${path}${suffix}`, `${ORIGIN}${path}${suffix}`]) {
+          const outputs = [
+            redactInsightsUrl(url),
+            urlOf(analyticsBeforeSend({ type: "pageview", url })),
+            urlOf(speedInsightsBeforeSend({ type: "vital", url, route: path })),
+          ];
+          for (const out of outputs) {
+            if (out === null) continue;
+            sent += 1;
+            expect(out.toLowerCase().includes(token.toLowerCase()), `${url} → ${out}`).toBe(false);
+            expect(out, url).not.toMatch(/[?#]/);
+          }
+        }
+      }
+    }
+    // Control: el barrido no pasa porque todo sea null; las rutas públicas sí se enviaron.
+    expect(sent).toBeGreaterThan(ROUNDS * PUBLIC_PATHS.size);
+  }, 30_000);
 });
