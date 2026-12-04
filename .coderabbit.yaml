@@ -1,6 +1,10 @@
 # yaml-language-server: $schema=https://docs.coderabbit.ai/schema/schema.v3.json
 # Configuración V3 de CodeRabbit. Espejo exacto de la configuración guardada en app.coderabbit.ai (2026-12-03).
-# Fuente de configuración: rama por defecto, sin cambios desde PRs. Un PR no puede alterar su propia revisión.
+# Fuente de configuración: ajuste web, hoy «Default branch». Este archivo no garantiza por sí solo que un PR no
+# altere su propia revisión: con «Auto», o con «Default branch» y «Allow configuration changes from trusted PRs»
+# activado (lo está por defecto), un PR de confianza se revisa con su propio archivo. La garantía exige desactivar
+# esa opción o fijar una rama «Custom», y comprobar con `@coderabbitai configuration` la fuente efectiva, sin
+# «fallback» (docs.coderabbit.ai/configuration/branch).
 # Las instrucciones por ruta viven en .coderabbit/instructions/ (V3 no admite reviews.path_instructions).
 version: 3
 language: es
