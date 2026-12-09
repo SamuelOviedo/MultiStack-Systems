@@ -54,8 +54,31 @@ const setReferrer = (value: string): void => {
   Object.defineProperty(document, "referrer", { configurable: true, get: () => value });
 };
 
-/** next-themes inyecta un <script> en línea; los de Google siempre llevan src. */
-const externalScripts = (): HTMLScriptElement[] => Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"));
+/**
+ * El script de Vercel Speed Insights (<SpeedInsights /> en App.tsx) va en todas las rutas por diseño: se filtra con
+ * src/lib/vercelInsights.ts, que excluye el portal, auth y recuperación (ver el describe del final). Aquí se reconoce
+ * solo ese script, por host y ruta exactos (Vitest lo pide a la versión de depuración; el build, a /_vercel/…). Cualquier
+ * otro script externo sigue contando, así que estas pruebas no dejan pasar una etiqueta nueva.
+ */
+/** Las únicas rutas que @vercel/speed-insights pide a su CDN (versión normal y de depuración). */
+const SPEED_INSIGHTS_CDN_PATHS = new Set(["/v1/speed-insights/script.js", "/v1/speed-insights/script.debug.js"]);
+const isSpeedInsightsScript = (script: HTMLScriptElement): boolean => {
+  try {
+    const { hostname, pathname } = new URL(script.src, ORIGIN);
+    return (
+      (hostname === "va.vercel-scripts.com" && SPEED_INSIGHTS_CDN_PATHS.has(pathname)) ||
+      (hostname === new URL(ORIGIN).hostname && pathname === "/_vercel/speed-insights/script.js")
+    );
+  } catch {
+    return false;
+  }
+};
+const speedInsightsScripts = (): HTMLScriptElement[] =>
+  Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]")).filter(isSpeedInsightsScript);
+
+/** next-themes inyecta un <script> en línea; los de Google siempre llevan src. Sin el de Speed Insights (arriba). */
+const externalScripts = (): HTMLScriptElement[] =>
+  Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]")).filter((script) => !isSpeedInsightsScript(script));
 /** Compara el host de la URL, no el texto: «https://otro.test/www.googletagmanager.com/…» no es el script de Google. */
 const isGoogleTagHost = (src: string): boolean => {
   try {
@@ -98,6 +121,9 @@ function resetPage(): void {
   document.querySelectorAll("script").forEach((script) => script.remove());
   Reflect.deleteProperty(window, "gtag");
   Reflect.deleteProperty(window, "dataLayer");
+  // Cola de Speed Insights: sin esto un test heredaría los beforeSend del anterior.
+  Reflect.deleteProperty(window, "si");
+  Reflect.deleteProperty(window, "siq");
   Reflect.deleteProperty(document, "referrer");
   window.history.pushState({}, "", "/");
 }
@@ -193,6 +219,37 @@ const clickNavbarLogo = (): void => {
   expect(logo, "el Navbar debe tener el enlace del logo").toBeDefined();
   if (logo) fireEvent.click(logo);
 };
+
+// La excepción de Speed Insights reconoce solo sus scripts exactos: cualquier otro bajo el mismo host o prefijo cuenta
+// como script externo, y las pruebas de las rutas privadas lo verían.
+describe("isSpeedInsightsScript · solo los scripts exactos de Speed Insights", () => {
+  const scriptWith = (src: string): HTMLScriptElement => {
+    const script = document.createElement("script");
+    script.src = src;
+    return script;
+  };
+
+  it.each([
+    "https://va.vercel-scripts.com/v1/speed-insights/script.js",
+    "https://va.vercel-scripts.com/v1/speed-insights/script.debug.js",
+    `${ORIGIN}/_vercel/speed-insights/script.js`,
+    "/_vercel/speed-insights/script.js",
+  ])("%s se reconoce", (src) => {
+    expect(isSpeedInsightsScript(scriptWith(src))).toBe(true);
+  });
+
+  it.each([
+    "https://va.vercel-scripts.com/v1/speed-insights/unrelated.js",
+    "https://va.vercel-scripts.com/v1/speed-insights/script.js/extra.js",
+    "https://va.vercel-scripts.com/v1/script.js",
+    "https://va.vercel-scripts.com.evil.test/v1/speed-insights/script.js",
+    "https://otro.test/_vercel/speed-insights/script.js",
+    `${ORIGIN}/_vercel/speed-insights/otro.js`,
+    `${ORIGIN}/_vercel/insights/script.js`,
+  ])("%s NO se reconoce: cuenta como script externo", (src) => {
+    expect(isSpeedInsightsScript(scriptWith(src))).toBe(false);
+  });
+});
 
 describe("App · /paginas-web (ruta lazy registrada)", () => {
   it(
@@ -641,6 +698,61 @@ describe("App · click-ids con forma no válida en la URL: gtag.js los leería p
       expect(gtagScripts()).toHaveLength(1);
       fireTagLoad();
       expect(pageViews()).toEqual([{ page_location: `${ORIGIN}/paginas-web?gclid=${TYPICAL_CLICK_ID}`, page_referrer: "" }]);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+// Speed Insights NO sigue la lista blanca de la etiqueta: <SpeedInsights /> va en todas las rutas y lo que protege la
+// privacidad es su beforeSend (src/lib/vercelInsights.ts). Aquí se prueba con el App real que el script se pide una vez,
+// que registra el filtro y que el filtro descarta la URL con el token, y que ninguna de estas rutas carga la etiqueta.
+describe("App · Speed Insights: un script, con el filtro de privacidad registrado", () => {
+  /** Los beforeSend que el App dejó en la cola de la librería (window.siq) antes de que su script cargue. */
+  const registeredFilters = (): Array<(event: { type: "vital"; url: string }) => { url: string } | null | undefined | false> =>
+    (window.siq ?? []).filter((entry) => entry[0] === "beforeSend").map((entry) => entry[1] as never);
+
+  it(
+    "/client/<token>: el script se pide, pero el filtro descarta la vista y gtag no carga",
+    async () => {
+      await mountApp("/client/SECRET-TOKEN?gclid=ZZZ");
+      expect(await screen.findByText("acceso_no_válido", {}, WAIT)).toBeInTheDocument();
+
+      expect(speedInsightsScripts()).toHaveLength(1);
+      const filters = registeredFilters();
+      expect(filters.length).toBeGreaterThan(0);
+      for (const filter of filters) {
+        expect(filter({ type: "vital", url: window.location.href })).toBeNull();
+      }
+      expectNothingLoaded();
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "/planes?paquete=…: el filtro deja pasar la vista, solo con la ruta (ni consulta ni fragmento), y gtag no carga",
+    async () => {
+      await mountApp("/planes?paquete=combo-emprendedor&gclid=ZZZ");
+      expect(await findPlans()).toBeInTheDocument();
+
+      expect(speedInsightsScripts()).toHaveLength(1);
+      const filters = registeredFilters();
+      expect(filters.length).toBeGreaterThan(0);
+      for (const filter of filters) {
+        expect(filter({ type: "vital", url: window.location.href })).toEqual({ type: "vital", url: `${ORIGIN}/planes` });
+      }
+      expectNothingLoaded();
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "la navegación dentro del SPA no pide un segundo script (/paginas-web → «/»)",
+    async () => {
+      await mountApp("/paginas-web");
+      await findLanding();
+      clickNavbarLogo();
+      expect(await findHome()).toBeInTheDocument();
+      expect(speedInsightsScripts()).toHaveLength(1);
     },
     TEST_TIMEOUT,
   );

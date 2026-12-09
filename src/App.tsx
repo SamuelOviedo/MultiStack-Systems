@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { ThemeProvider } from "next-themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { SpeedInsights } from "@vercel/speed-insights/react";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -12,6 +13,7 @@ import BrandLoader from "@/components/common/BrandLoader";
 import RecoveryRedirect from "@/components/auth/RecoveryRedirect";
 import LegacyHomeGate from "@/components/common/LegacyHomeGate";
 import { preloadSiteView } from "@/lib/siteViewPreload";
+import { speedInsightsBeforeSend } from "@/lib/vercelInsights";
 
 // Pages cargadas al inicio (rutas públicas críticas — no se lazy-load)
 import Index from "./pages/marketing/Index.tsx";
@@ -78,6 +80,8 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
+      {/* Una sola vez y fuera de las rutas. El filtro de src/lib/vercelInsights.ts excluye el portal, auth y recuperación, y envía el resto sin consulta ni fragmento. */}
+      <SpeedInsights beforeSend={speedInsightsBeforeSend} />
       <BrowserRouter>
         <AuthProvider>
           <RecoveryRedirect />
