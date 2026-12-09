@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=https://docs.coderabbit.ai/schema/schema.v3.json
+# Configuración V3 de CodeRabbit. Espejo exacto de la configuración guardada en app.coderabbit.ai (2026-12-03).
+# Fuente de configuración: ajuste web, hoy «Default branch». Este archivo no garantiza por sí solo que un PR no
+# altere su propia revisión: con «Auto», o con «Default branch» y «Allow configuration changes from trusted PRs»
+# activado (lo está por defecto), un PR de confianza se revisa con su propio archivo. La garantía exige desactivar
+# esa opción o fijar una rama «Custom», y comprobar con `@coderabbitai configuration` la fuente efectiva, sin
+# «fallback» (docs.coderabbit.ai/configuration/branch).
+# Las instrucciones por ruta viven en .coderabbit/instructions/ (V3 no admite reviews.path_instructions).
+version: 3
+language: es
+inheritance: true
+reviews:
+  behavior:
+    profile: assertive
+    path_filters: []
+    auto_approvals:
+      enabled: false
+      approve_on_skipped_review: false
+      allow_author_approval: false
+      max_merge_risk: minimal
+      max_security_risk: minimal
+    merge_risk_instructions: |
+      Riesgo ALTO: migraciones en supabase/migrations (sobre todo DROP, ALTER de columnas, cambios de políticas RLS, funciones SECURITY DEFINER, grants), cambios en autenticación/autorización y roles (administrador, colaborador, cliente), cotizaciones y cualquier cálculo o estado comercial, buckets y políticas de Storage, edge functions, vercel.json, variables de entorno, workflows de .github y dependencias nuevas o actualizadas en package.json/package-lock.json.
+      Riesgo MEDIO: componentes y hooks que leen o escriben datos de clientes, rutas protegidas, formularios, analítica y manejo de URLs con tokens.
+      Riesgo BAJO: solo documentación, estilos sin lógica o pruebas que no reducen cobertura.
+    security_risk_instructions: |
+      MultiStack Systems es una plataforma comercial pública en producción (React + Vite en Vercel, backend Supabase). El aislamiento entre clientes depende de las políticas RLS de Postgres y del rol del usuario autenticado (administrador, colaborador, cliente); la clave anon es pública, así que toda tabla o bucket sin RLS correcta es accesible desde Internet. La service_role nunca debe llegar al cliente. Los enlaces de acceso y archivos privados dependen de Storage privado y URLs firmadas con caducidad. Los tokens no deben viajar en URLs, query strings, Analytics ni logs. Cambios en RLS, autenticación, Storage, edge functions, secretos o despliegues de Vercel son de alto riesgo.
+    status:
+      progress_updates: true
+      fail_on_error: true
+  auto_review:
+    enabled: true
+    incremental_review: true
+    drafts: true
+    pause_after_reviewed_commits: 0
+  output:
+    review_info: true
+    review_details: true
+    summary:
+      placement: description
+      instructions: |
+        Escribe en español. Estructura: 1) Qué cambia (viñetas breves por área). 2) Riesgos: seguridad (RLS, auth, Storage, secretos, tokens), integridad de datos y migraciones, regresiones y despliegue. 3) Hallazgos que bloquean la fusión, si los hay. Sin relleno ni repetir el diff.
+    walkthrough:
+      collapse: true
+      review_status: true
+      changed_files_summary: true
+      related_issues: true
+      related_prs: true
+    chat:
+      allow_non_org_members: false
+    metadata:
+      labels:
+        mode: suggest
+      reviewers:
+        mode: 'off'
+  tools:
+    gitleaks:
+      enabled: true
+    trufflehog:
+      enabled: true
+    osvScanner:
+      enabled: true
+    semgrep:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    squawk:
+      enabled: true
+    eslint:
+      enabled: true
+    reactDoctor:
+      enabled: true
+fun:
+  tone_instructions: 'Español técnico y directo. Prioriza defectos reales (seguridad, datos, regresiones) sobre estilo. Cada
+    comentario: problema, impacto y corrección concreta. No repitas hallazgos ni comentes formato que no afecta.'
+  in_progress_fortune: false
+  art: false
